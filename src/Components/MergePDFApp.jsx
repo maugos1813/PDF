@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, rgb } from "pdf-lib";
 import { ReactSortable } from "react-sortablejs";
 
 export default function MergePDFApp() {
@@ -12,12 +12,21 @@ export default function MergePDFApp() {
 
     const filesWithPages = await Promise.all(
       selectedFiles.map(async (file) => {
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await PDFDocument.load(arrayBuffer);
+        let pages = 1;
+        try {
+          if (file.type === "application/pdf") {
+            const arrayBuffer = await file.arrayBuffer();
+            const pdf = await PDFDocument.load(arrayBuffer);
+            pages = pdf.getPageCount();
+          }
+        } catch {
+          console.warn(`Error leyendo ${file.name} como PDF`);
+        }
+
         return {
           file,
           name: file.name,
-          pages: pdf.getPageCount(),
+          pages,
         };
       })
     );
@@ -27,7 +36,7 @@ export default function MergePDFApp() {
   };
 
   const mergePDFs = async () => {
-    if (files.length === 0) return alert("Selecciona al menos un PDF");
+    if (files.length === 0) return alert("Selecciona al menos un archivo (PDF o imagen)");
     setIsMerging(true);
     setDownloadUrl("");
 
@@ -35,10 +44,37 @@ export default function MergePDFApp() {
       const mergedPdf = await PDFDocument.create();
 
       for (const item of files) {
-        const arrayBuffer = await item.file.arrayBuffer();
-        const pdf = await PDFDocument.load(arrayBuffer);
-        const copiedPages = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
-        copiedPages.forEach((page) => mergedPdf.addPage(page));
+        const file = item.file;
+        const arrayBuffer = await file.arrayBuffer();
+
+        if (file.type === "application/pdf") {
+         
+          const pdf = await PDFDocument.load(arrayBuffer);
+          const copiedPages = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
+          copiedPages.forEach((page) => mergedPdf.addPage(page));
+        } else if (file.type.startsWith("image/")) {
+          
+          const imgPdf = await PDFDocument.create();
+          let image;
+          if (file.type === "image/jpeg" || file.type === "image/jpg") {
+            image = await imgPdf.embedJpg(arrayBuffer);
+          } else {
+            image = await imgPdf.embedPng(arrayBuffer);
+          }
+
+          const page = imgPdf.addPage([image.width, image.height]);
+          page.drawImage(image, {
+            x: 0,
+            y: 0,
+            width: image.width,
+            height: image.height,
+          });
+
+          const imgPdfBytes = await imgPdf.save();
+          const pdfToAdd = await PDFDocument.load(imgPdfBytes);
+          const copiedPages = await mergedPdf.copyPages(pdfToAdd, [0]);
+          mergedPdf.addPage(copiedPages[0]);
+        }
       }
 
       const mergedPdfFile = await mergedPdf.save();
@@ -46,16 +82,15 @@ export default function MergePDFApp() {
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
     } catch (error) {
-      console.error("Error al unir PDFs:", error);
+      console.error("Error al unir archivos:", error);
       alert("Ocurrió un error al unir los archivos.");
     } finally {
       setIsMerging(false);
     }
   };
 
-  // ✅ Reinicia la app limpiando todos los estados y blobs
   const resetApp = () => {
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl); // libera memoria del blob
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     setFiles([]);
     setDownloadUrl("");
     setIsMerging(false);
@@ -65,7 +100,7 @@ export default function MergePDFApp() {
     <div className="min-h-screen bg-gradient-br from-[#0f172a] to-[#1e293b] flex items-center justify-center p-6">
       <div className="w-full max-w-3xl bg-[#1e293b]/80 backdrop-blur-lg border border-gray-700 rounded-2xl shadow-2xl p-8">
         <h1 className="text-3xl font-bold text-center mb-6 text-gray-100 tracking-wide">
-          🧩 Unir Archivos PDF
+          🧩 Unir Archivos PDF o Imágenes
         </h1>
 
         <div className="mb-6">
@@ -74,13 +109,13 @@ export default function MergePDFApp() {
             className="cursor-pointer block w-full p-6 border-2 border-dashed border-gray-600 rounded-xl text-center text-gray-300 hover:border-blue-500 hover:bg-[#0f172a]/60 transition"
           >
             <p className="font-medium text-gray-200">
-              Arrastra tus PDFs aquí o haz clic para seleccionarlos
+              Arrastra tus PDFs o Imágenes aquí o haz clic para seleccionarlos
             </p>
             <input
               id="pdfFiles"
               type="file"
               multiple
-              accept="application/pdf"
+              accept="application/pdf,image/*"
               onChange={handleFiles}
               className="hidden"
             />
@@ -106,7 +141,9 @@ export default function MergePDFApp() {
                   <div>
                     <p className="font-medium text-gray-100">{item.name}</p>
                     <p className="text-sm text-gray-400">
-                      {item.pages} página{item.pages > 1 ? "s" : ""}
+                      {item.file.type.startsWith("image/")
+                        ? "Imagen convertida a PDF"
+                        : `${item.pages} página${item.pages > 1 ? "s" : ""}`}
                     </p>
                   </div>
                   <span className="text-gray-400 cursor-move text-lg">☰</span>
@@ -126,7 +163,7 @@ export default function MergePDFApp() {
                 : "bg-blue-600 text-white hover:bg-blue-500 shadow-lg shadow-blue-500/20"
             }`}
           >
-            {isMerging ? "Uniendo PDFs..." : "Unir PDFs"}
+            {isMerging ? "Uniendo archivos..." : "Unir archivos"}
           </button>
 
           {downloadUrl && (
@@ -150,7 +187,7 @@ export default function MergePDFApp() {
         )}
 
         <p className="mt-6 text-gray-400 text-sm text-center">
-          Puedes subir hasta 10 archivos PDF y reorganizarlos antes de unirlos.
+          Puedes subir hasta 10 archivos PDF o imágenes y reorganizarlos antes de unirlos.
         </p>
       </div>
     </div>
